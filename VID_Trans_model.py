@@ -52,13 +52,7 @@ def weights_init_classifier(m):
 
 
 class MetaBIN1d(nn.Module):
-    """Batch-Instance interpolation for 2D feature tensors [B, D].
-
-    This keeps the baseline architecture unchanged and only replaces the neck
-    normalization. BN dominates at initialization so the model starts close to
-    the working no-camera baseline and can gradually learn stronger instance
-    normalization if useful.
-    """
+    """Batch-Instance interpolation for 2D feature tensors [B, D]."""
 
     def __init__(self, dim, eps=1e-5, init_alpha=2.0):
         super().__init__()
@@ -112,7 +106,7 @@ class VID_Trans(nn.Module):
         layer_norm = self.base.norm
         self.b1 = nn.Sequential(copy.deepcopy(block), copy.deepcopy(layer_norm))
 
-        # Research-clean MetaBIN integration: neck only.
+        # Global neck uses MetaBIN
         self.bottleneck = MetaBIN1d(self.in_planes)
         self.classifier = nn.Linear(self.in_planes, self.num_classes, bias=False)
         self.classifier.apply(weights_init_classifier)
@@ -131,10 +125,21 @@ class VID_Trans(nn.Module):
         )
         self.b2 = nn.Sequential(self.block1, nn.LayerNorm(3072))
 
-        self.bottleneck_1 = MetaBIN1d(3072)
-        self.bottleneck_2 = MetaBIN1d(3072)
-        self.bottleneck_3 = MetaBIN1d(3072)
-        self.bottleneck_4 = MetaBIN1d(3072)
+        # Local necks stay as original BN
+        self.bottleneck_1 = nn.BatchNorm1d(3072)
+        self.bottleneck_2 = nn.BatchNorm1d(3072)
+        self.bottleneck_3 = nn.BatchNorm1d(3072)
+        self.bottleneck_4 = nn.BatchNorm1d(3072)
+
+        self.bottleneck_1.bias.requires_grad_(False)
+        self.bottleneck_2.bias.requires_grad_(False)
+        self.bottleneck_3.bias.requires_grad_(False)
+        self.bottleneck_4.bias.requires_grad_(False)
+
+        self.bottleneck_1.apply(weights_init_kaiming)
+        self.bottleneck_2.apply(weights_init_kaiming)
+        self.bottleneck_3.apply(weights_init_kaiming)
+        self.bottleneck_4.apply(weights_init_kaiming)
 
         self.classifier_1 = nn.Linear(3072, self.num_classes, bias=False)
         self.classifier_1.apply(weights_init_classifier)
@@ -212,7 +217,6 @@ class VID_Trans(nn.Module):
             local_id3 = self.classifier_3(part3_bn)
             local_id4 = self.classifier_4(part4_bn)
 
-            # Keep the same raw features for metric losses as the baseline.
             return [global_id, local_id1, local_id2, local_id3, local_id4], [
                 global_feat,
                 part1_f,
